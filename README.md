@@ -46,8 +46,10 @@ SDK shim, vendored byte for byte; `main.py` is the strategy.
 Synthetic stress test (200 seeds × 120 coins; regime mixture of fading,
 chopping and running launches; ~2.5% round-trip fees; the shipped
 `exit_action` logic, but **without** any entry-filter edge — every coin is
-entered): median final equity **7.41 SOL** for the strategy vs **7.75 SOL**
-for buy-and-hold and 10 SOL for holding cash; median win rate 25%. In other
+entered): median final equity **8.23 SOL** for the shipped strategy vs **8.52 SOL**
+for buy-and-hold and 10 SOL for holding cash; median win rate 22.5%.
+(An earlier parameter set scored 7.41 SOL median on the same seeds; the
+shipped stop/trailing/entry parameters are the revision that followed.) In other
 words, exits alone do not create an edge on random launches — the entry
 filter has to do the work, and this test does not prove it does. No
 backtest on the final window is possible (it does not exist yet), and no

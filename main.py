@@ -33,6 +33,14 @@ building is deliberately staged:
   filters loosen adaptively if too few round trips have closed, because
   the harness guardrail asks for round trips on at least 20 coins.
 
+Revision note: synthetic stress testing (see README) showed the first
+version's -13% stop with an 18% trailing stop whipsawed out of runners
+while still riding fades too long. The shipped parameters therefore cut
+losers faster (-9%), give winners more room (26% trailing drawdown, half
+off at +30%), require one more distinct buyer and a lower sell ratio to
+enter, pyramid only above +20% with calm sell flow, and exit early when
+cumulative sell flow dominates.
+
 Fees matter: the replay charges roughly 1.25% per side plus a fixed
 transaction fee, so the bot trades selectively, sizes in stages, and does
 not churn tiny positions.
@@ -60,14 +68,14 @@ ADD_SPACING_SLOTS = 30
 # --- momentum entry filter ---------------------------------------------------
 MOM_MIN_AGE_SLOTS = 2
 MOM_MAX_AGE_SLOTS = 180
-MOM_MIN_BUYERS = 4
+MOM_MIN_BUYERS = 5
 MOM_MIN_TRADES = 6
 MOM_MIN_BUY_VOLUME = 800_000_000          # 0.8 SOL of buys seen
 MOM_MIN_PRICE_RISE = 1.08                 # vs creation price
 MOM_MAX_PRICE_RISE = 5.0
 MOM_MAX_CREATOR_SHARE = 0.45
 MOM_MAX_SINGLE_SHARE = 0.50
-MOM_MAX_SELL_RATIO = 0.35
+MOM_MAX_SELL_RATIO = 0.30
 CREATOR_MIN_BUY = 20_000_000              # 0.02 SOL
 CREATOR_MAX_BUY = 2_500_000_000           # 2.5 SOL
 
@@ -82,11 +90,11 @@ MR_MIN_RECOVERY = 1.06                    # price vs trough since the peak
 MR_MAX_SELL_RATIO = 0.45
 
 # --- exits -------------------------------------------------------------------
-STOP_LOSS = -0.13
-MR_STOP_LOSS = -0.10
-TAKE_PROFIT_PARTIAL = 0.40                # sell half once, at +40%
+STOP_LOSS = -0.09
+MR_STOP_LOSS = -0.08
+TAKE_PROFIT_PARTIAL = 0.30                # sell half once, at +30%
 TRAIL_ARM = 0.25                          # trailing stop arms at +25% peak
-TRAIL_DRAWDOWN = 0.18                     # exit 18% below the peak mark
+TRAIL_DRAWDOWN = 0.26                     # exit 26% below the peak mark
 QUIET_SLOTS = 400                         # no trades for this long -> exit if flat
 TIME_STOP_SLOTS = 3_000                   # exit if not up 8% by then
 HARD_TIME_STOP_SLOTS = 12_000
@@ -105,7 +113,7 @@ def price_of(curve):
 
 
 def exit_action(pnl_ratio, peak_pnl_ratio, held_slots, quiet_slots,
-                creator_sold, took_partial, leg):
+                creator_sold, took_partial, leg, sell_ratio=0.0):
     """Pure exit decision: returns 'sell_all', 'sell_half' or None.
 
     pnl_ratio is mark value / cost - 1 for the whole position. This helper
@@ -113,6 +121,10 @@ def exit_action(pnl_ratio, peak_pnl_ratio, held_slots, quiet_slots,
     logic is the shipped logic.
     """
     if creator_sold:
+        return "sell_all"
+    # Distribution pressure: once sellers dominate cumulative flow and the
+    # position is not comfortably in profit, do not wait for the stop.
+    if sell_ratio >= 0.60 and pnl_ratio < 0.10:
         return "sell_all"
     stop = MR_STOP_LOSS if leg == "reversion" else STOP_LOSS
     if pnl_ratio <= stop:
@@ -382,9 +394,11 @@ class Bot:
                 coin.peak_pnl = pnl
             held_slots = slot - coin.entry_slot if coin.entry_slot is not None else 0
             quiet = slot - coin.last_trade_slot if coin.last_trade_slot is not None else 0
+            sell_ratio = (coin.sell_volume / coin.buy_volume
+                          if coin.buy_volume else 0.0)
             action = exit_action(pnl, coin.peak_pnl, held_slots, quiet,
                                  coin.creator_sold, coin.took_partial,
-                                 coin.leg or "momentum")
+                                 coin.leg or "momentum", sell_ratio)
             if action is None:
                 continue
             if action == "sell_half":
@@ -416,7 +430,9 @@ class Bot:
             if price is None or holding.cost_lamports <= 0:
                 continue
             pnl = holding.token_amount * price / holding.cost_lamports - 1.0
-            if pnl < 0.15:
+            if pnl < 0.20:
+                continue
+            if coin.buy_volume and coin.sell_volume / coin.buy_volume > 0.40:
                 continue
             target = int(TARGET_COST_LAMPORTS * stake_scale)
             room = target - holding.cost_lamports
